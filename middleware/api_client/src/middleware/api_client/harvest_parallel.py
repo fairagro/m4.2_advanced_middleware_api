@@ -181,8 +181,14 @@ class HarvestParallelMixin:
             # Stream raised (e.g. harvester plugin failure): drain in-flight POSTs
             # before propagating so fail_harvest does not race trailing submits (#655).
             # Catastrophic HTTP aborts clear pending_tasks before re-raising, so this
-            # drain is a no-op on that path.
-            await self._drain_pending_arc_submissions(harvest_id, pending_tasks, task_identifiers, errors)
+            # drain is a no-op on that path. A fatal result from the drain itself must
+            # still propagate: the harvest-client contract re-raises those errors.
+            catastrophic_error = await self._drain_pending_arc_submissions(
+                harvest_id, pending_tasks, task_identifiers, errors
+            )
+            if catastrophic_error is not None:
+                self._attach_harvest_metadata(catastrophic_error, harvest_errors=errors)
+                raise catastrophic_error from stream_error
             self._attach_harvest_metadata(stream_error, harvest_errors=errors)
             raise
 
