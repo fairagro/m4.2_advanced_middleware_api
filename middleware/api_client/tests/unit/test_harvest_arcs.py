@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http
 import json
+from collections.abc import AsyncIterator
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -17,7 +19,7 @@ from client_test_support import (
     rocrate_dict,
 )
 
-from middleware.api_client import ApiClient, ApiClientError, Config, HarvestErrorType, HarvestResult
+from middleware.api_client import ApiClient, ApiClientError, Config, HarvestError, HarvestErrorType, HarvestResult
 
 
 @pytest.mark.asyncio
@@ -169,10 +171,11 @@ async def test_harvest_arcs_cancels_on_catastrophic_error(client_config: Config)
     )
 
     async with ApiClient(client_config) as client:
-        with pytest.raises(ApiClientError, match="HTTP error 409"):
+        with pytest.raises(ApiClientError, match="HTTP error 409") as exc_info:
             await client.harvest_arcs("test-rdi", arc_gen(rocrate_dict("arc-1")))
 
     assert fail_route.called
+    assert cast(Any, exc_info.value).harvest_id == "harvest-456"
 
 
 @pytest.mark.asyncio
@@ -452,3 +455,46 @@ async def test_harvest_arcs_merges_server_and_client_errors(client_config: Confi
     assert result.errors[0].arc_id == "server-arc"
     assert result.errors[1].error_type == HarvestErrorType.SUBMISSION_FAILED
     assert result.errors[1].arc_id == "arc-1"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_harvest_arcs_stream_raise_drains_pending_and_attaches_metadata(
+    client_config: Config,
+) -> None:
+    """When the ARC stream raises, drain in-flight submits before fail (#655).
+
+    Also attaches ``harvest_id`` and client-collected ``harvest_errors`` (e.g.
+    intra-batch duplicates) so callers can correlate reports without a result.
+    """
+    client_config.max_concurrency = 4
+    failed_response = {**HARVEST_RESPONSE, "status": "FAILED"}
+    respx.post(f"{client_config.api_url}v3/harvests").mock(
+        return_value=httpx.Response(http.HTTPStatus.OK, json=HARVEST_RESPONSE)
+    )
+    submit_route = respx.post(f"{client_config.api_url}v3/harvests/harvest-456/arcs").mock(
+        return_value=httpx.Response(http.HTTPStatus.OK, json=ARC_RESPONSE)
+    )
+    fail_route = respx.patch(f"{client_config.api_url}v3/harvests/harvest-456").mock(
+        return_value=httpx.Response(http.HTTPStatus.OK, json=failed_response)
+    )
+
+    async def arcs_then_raise() -> AsyncIterator[dict[str, Any]]:
+        yield rocrate_dict("arc-1")
+        yield rocrate_dict("dup-id")
+        yield rocrate_dict("dup-id")
+        raise RuntimeError("repository plugin failed")
+
+    async with ApiClient(client_config) as client:
+        with pytest.raises(RuntimeError, match="repository plugin failed") as exc_info:
+            await client.harvest_arcs("test-rdi", arcs_then_raise())
+
+    exc = cast(Any, exc_info.value)
+    assert exc.harvest_id == "harvest-456"
+    harvest_errors = exc.harvest_errors
+    assert isinstance(harvest_errors, list)
+    assert any(isinstance(err, HarvestError) and err.error_type == HarvestErrorType.DUPLICATE for err in harvest_errors)
+    # Two unique ARCs submitted before the stream raised; duplicate was client-side only.
+    assert submit_route.call_count == 2  # noqa: PLR2004
+    assert fail_route.called
+    assert fail_route.call_count == 1

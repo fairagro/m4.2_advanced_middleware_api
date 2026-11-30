@@ -8,7 +8,6 @@ import threading
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, cast
 
@@ -25,7 +24,8 @@ from middleware.shared.api_models.v3.models import (
 )
 
 from .config import Config
-from .models import ArcResult, HarvestError, HarvestErrorType, HarvestResult, HarvestStatus
+from .harvest_parallel import HarvestParallelMixin
+from .models import ArcResult, HarvestResult, HarvestStatus
 
 if TYPE_CHECKING:
     from arctrl import ARC
@@ -42,7 +42,7 @@ class ApiClientError(Exception):
         self.status_code = status_code
 
 
-class ApiClient:
+class ApiClient(HarvestParallelMixin):
     """Client for the FAIRagro Middleware API (v3).
 
     The v3 API is synchronous from the client's perspective: every call
@@ -328,107 +328,6 @@ class ApiClient:
             await self.fail_harvest(harvest_id)
         except ApiClientError:
             logger.warning("[%s] Failed to mark harvest %s as failed", rdi, harvest_id)
-
-    @classmethod
-    async def _cancel_pending_arc_tasks(cls, pending_tasks: set[asyncio.Task[None]]) -> None:
-        """Cancel and await remaining ARC submission tasks."""
-        for pending_task in pending_tasks:
-            pending_task.cancel()
-        await asyncio.gather(*pending_tasks, return_exceptions=True)
-
-    def _process_completed_arc_tasks(
-        self,
-        harvest_id: str,
-        done_tasks: set[asyncio.Task[None]],
-        task_identifiers: dict[asyncio.Task[None], str | None],
-    ) -> tuple[list[HarvestError], Exception | None]:
-        """Return (errors, catastrophic_error) for completed submission tasks."""
-        errors: list[HarvestError] = []
-        catastrophic_error: Exception | None = None
-
-        for done_task in done_tasks:
-            arc_id = task_identifiers.pop(done_task, None)
-            try:
-                done_task.result()
-            except Exception as e:  # noqa: BLE001
-                if self._is_catastrophic_harvest_error(e):
-                    if catastrophic_error is None:
-                        catastrophic_error = e
-                else:
-                    errors.append(
-                        HarvestError(
-                            arc_id=arc_id,
-                            error_type=HarvestErrorType.SUBMISSION_FAILED,
-                            message=str(e),
-                            timestamp=datetime.now(UTC).isoformat(),
-                        )
-                    )
-                    logger.warning("Skipping failed ARC submission in harvest %s: %s", harvest_id, e)
-
-        return errors, catastrophic_error
-
-    async def _submit_arcs_parallel(
-        self,
-        harvest_id: str,
-        arcs: "AsyncGenerator[ARC | dict[str, Any] | str, None] | AsyncIterator[ARC | dict[str, Any] | str]",
-    ) -> list[HarvestError]:
-        """Submit all ARCs in bounded parallelism and return per-item errors.
-
-        Intra-batch duplicate-identifier skip and item-level submission failures are
-        recorded client-side (durable policy); skipped duplicates never reach the server.
-        """
-        pending_tasks: set[asyncio.Task[None]] = set()
-        task_identifiers: dict[asyncio.Task[None], str | None] = {}
-        errors: list[HarvestError] = []
-        seen_identifiers: set[str] = set()
-
-        async def submit_one(arc_item: dict[str, Any]) -> None:
-            request = SubmitHarvestArcRequest(arc=self._validate_rocrate(arc_item))
-            await self._post(f"v3/harvests/{harvest_id}/arcs", request)
-
-        async for arc in arcs:
-            serialized = self._serialize_arc(arc)
-            identifier = self._extract_identifier_from_rocrate(serialized)
-            if identifier is not None:
-                if identifier in seen_identifiers:
-                    logger.error(
-                        "Duplicate ARC identifier '%s' in harvest %s — "
-                        "several ARCs share the same identifier (client-side data error).",
-                        identifier,
-                        harvest_id,
-                    )
-                    errors.append(
-                        HarvestError(
-                            arc_id=identifier,
-                            error_type=HarvestErrorType.DUPLICATE,
-                            message=f"Duplicate ARC identifier '{identifier}' — two ARCs share the same identifier",
-                            timestamp=datetime.now(UTC).isoformat(),
-                        )
-                    )
-                    continue
-                seen_identifiers.add(identifier)
-
-            task = asyncio.create_task(submit_one(serialized))
-            task_identifiers[task] = identifier
-            pending_tasks.add(task)
-
-            if len(pending_tasks) >= self._config.max_concurrency:
-                done, pending = await asyncio.wait(pending_tasks, return_when=asyncio.FIRST_COMPLETED)
-                pending_tasks = pending
-                new_errors, catastrophic_error = self._process_completed_arc_tasks(harvest_id, done, task_identifiers)
-                errors.extend(new_errors)
-                if catastrophic_error is not None:
-                    await self._cancel_pending_arc_tasks(pending_tasks)
-                    raise catastrophic_error
-
-        if pending_tasks:
-            done, _ = await asyncio.wait(pending_tasks)
-            new_errors, catastrophic_error = self._process_completed_arc_tasks(harvest_id, done, task_identifiers)
-            errors.extend(new_errors)
-            if catastrophic_error is not None:
-                raise catastrophic_error
-
-        return errors
 
     def __init__(self, config: Config) -> None:
         """Initialize the ApiClient.
@@ -881,6 +780,10 @@ class ApiClient:
         Raises:
             ApiClientError: On catastrophic HTTP or serialization errors. The
                 harvest is marked as failed before the exception propagates.
+            Exception: When the ARC stream raises, after in-flight submits are
+                drained and the harvest is marked failed. The re-raised exception
+                carries ``harvest_id`` and, when available, ``harvest_errors``
+                (client-collected per-item errors).
 
         Example::
 
@@ -897,10 +800,11 @@ class ApiClient:
 
         try:
             client_errors = await self._submit_arcs_parallel(harvest_id, arcs)
-        except Exception:
+        except Exception as exc:
             logger.warning(
                 "[%s] Catastrophic error during ARC submission, marking harvest %s as failed", rdi, harvest_id
             )
+            self._attach_harvest_metadata(exc, harvest_id=harvest_id)
             await self._fail_harvest_safely(rdi, harvest_id)
             raise
 
