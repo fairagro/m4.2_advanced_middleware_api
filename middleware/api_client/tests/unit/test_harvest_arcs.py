@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http
 import json
 from collections.abc import AsyncIterator
@@ -472,9 +473,15 @@ async def test_harvest_arcs_stream_raise_drains_pending_and_attaches_metadata(
     respx.post(f"{client_config.api_url}v3/harvests").mock(
         return_value=httpx.Response(http.HTTPStatus.OK, json=HARVEST_RESPONSE)
     )
-    submit_route = respx.post(f"{client_config.api_url}v3/harvests/harvest-456/arcs").mock(
-        return_value=httpx.Response(http.HTTPStatus.OK, json=ARC_RESPONSE)
-    )
+
+    async def hold_submit(_request: httpx.Request) -> httpx.Response:
+        # Yield so a fail_harvest scheduled in parallel would run. Drain must
+        # finish this POST before that patch, so the fail route is still idle.
+        await asyncio.sleep(0)
+        assert fail_route.call_count == 0
+        return httpx.Response(http.HTTPStatus.OK, json=ARC_RESPONSE)
+
+    submit_route = respx.post(f"{client_config.api_url}v3/harvests/harvest-456/arcs").mock(side_effect=hold_submit)
     fail_route = respx.patch(f"{client_config.api_url}v3/harvests/harvest-456").mock(
         return_value=httpx.Response(http.HTTPStatus.OK, json=failed_response)
     )
@@ -497,4 +504,35 @@ async def test_harvest_arcs_stream_raise_drains_pending_and_attaches_metadata(
     # Two unique ARCs submitted before the stream raised; duplicate was client-side only.
     assert submit_route.call_count == 2  # noqa: PLR2004
     assert fail_route.called
+    assert fail_route.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_harvest_arcs_stream_raise_propagates_catastrophic_inflight(
+    client_config: Config,
+) -> None:
+    """A fatal in-flight POST during a stream raise is re-raised, not dropped."""
+    client_config.max_concurrency = 4
+    failed_response = {**HARVEST_RESPONSE, "status": "FAILED"}
+    respx.post(f"{client_config.api_url}v3/harvests").mock(
+        return_value=httpx.Response(http.HTTPStatus.OK, json=HARVEST_RESPONSE)
+    )
+    respx.post(f"{client_config.api_url}v3/harvests/harvest-456/arcs").mock(
+        return_value=httpx.Response(http.HTTPStatus.CONFLICT, text="harvest already closed")
+    )
+    fail_route = respx.patch(f"{client_config.api_url}v3/harvests/harvest-456").mock(
+        return_value=httpx.Response(http.HTTPStatus.OK, json=failed_response)
+    )
+
+    async def arc_then_raise() -> AsyncIterator[dict[str, Any]]:
+        yield rocrate_dict("arc-1")
+        raise RuntimeError("repository plugin failed")
+
+    async with ApiClient(client_config) as client:
+        with pytest.raises(ApiClientError, match="HTTP error 409") as exc_info:
+            await client.harvest_arcs("test-rdi", arc_then_raise())
+
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert cast(Any, exc_info.value).harvest_id == "harvest-456"
     assert fail_route.call_count == 1
