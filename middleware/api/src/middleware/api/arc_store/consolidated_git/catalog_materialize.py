@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -44,6 +44,8 @@ _LDComment_NAME_MAP = {
 _CREATOR_ORGANIZATION_COMMENT = "creator organization"
 _CREATOR_ORGANIZATION_URL_COMMENT = "creator organization url"
 _LANDING_PAGE_COMMENT = "landing page"
+_KEYWORD_COMMENT_WORD = "keyword"
+_DDC_VOCAB_PREFIX = "DDC"
 _BOUNDING_BOX_PARAM = "bounding box"
 _BOX_COORD_COUNT = 4
 _LAT_MIN = -90.0
@@ -66,6 +68,15 @@ class _BoundingBox:
 class _CreatorOrgBuffers:
     names: list[str]
     urls: list[str]
+
+
+@dataclass(frozen=True)
+class _PerTermKeyword:
+    """One ``keyword [...]`` Comment: URI term or a single plain label."""
+
+    text: str
+    identifier: str | None
+    vocab_prefix: str | None
 
 
 def build_graph_index(arc_content: RoCrateContent) -> dict[str, JsonObject]:
@@ -423,14 +434,124 @@ def _append_keywords(record: dict[str, JsonValue], text: str) -> None:
     parts = [part.strip() for part in text.split(",") if part.strip()]
     if not parts:
         return
+    _extend_keywords(record, parts)
+
+
+def _extend_keywords(record: dict[str, JsonValue], values: Sequence[JsonValue]) -> None:
+    if not values:
+        return
+    keyword_values = list(values)
     existing = record.get("keywords")
     if existing is None:
-        record["keywords"] = cast(JsonValue, parts)
+        record["keywords"] = keyword_values
         return
     if isinstance(existing, list):
-        record["keywords"] = cast(JsonValue, [*existing, *parts])
+        record["keywords"] = [*existing, *keyword_values]
         return
-    record["keywords"] = cast(JsonValue, [existing, *parts])
+    record["keywords"] = [existing, *keyword_values]
+
+
+def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
+    if node is None:
+        return False
+    name = node.get("name")
+    return isinstance(name, str) and _per_term_payload(name) is not None
+
+
+def _per_term_payload(name: str) -> str | None:
+    """Return the bracket payload of a ``keyword [...]`` name, or None."""
+    rest = name.strip()
+    word_len = len(_KEYWORD_COMMENT_WORD)
+    if len(rest) < word_len or rest[:word_len].casefold() != _KEYWORD_COMMENT_WORD:
+        return None
+    bracket = rest[word_len:].strip()
+    if not bracket.startswith("[") or not bracket.endswith("]"):
+        return None
+    return bracket[1:-1].strip()
+
+
+def _http_term_iri(value: str) -> str | None:
+    candidate = value.strip()
+    if _is_http_iri(candidate) and " " not in candidate:
+        return candidate
+    return None
+
+
+def _parse_per_term_keyword(name: str, text: str) -> _PerTermKeyword | None:
+    payload = _per_term_payload(name)
+    if payload is None:
+        return None
+    folded = payload.casefold()
+    prefix = f"{_DDC_VOCAB_PREFIX.casefold()}:"
+    if folded.startswith(prefix):
+        identifier = _http_term_iri(payload[len(prefix) :])
+        if identifier is not None:
+            return _PerTermKeyword(text=text.strip(), identifier=identifier, vocab_prefix=_DDC_VOCAB_PREFIX)
+    identifier = _http_term_iri(payload)
+    return _PerTermKeyword(text=text.strip(), identifier=identifier, vocab_prefix=None)
+
+
+def _ontology_source_iri(node: JsonObject) -> str | None:
+    """Prefer ``url``, then ``file``, when the value is an http(s) IRI."""
+    for key in ("url", "file"):
+        value = node.get(key)
+        if isinstance(value, str):
+            iri = _http_term_iri(value)
+        elif isinstance(value, dict):
+            ref_id = _extract_ref_id(value)
+            iri = _http_term_iri(ref_id) if isinstance(ref_id, str) else None
+        else:
+            iri = None
+        if iri is not None:
+            return iri
+    return None
+
+
+def _vocabulary_iri_for_term(
+    graph_index: dict[str, JsonObject],
+    identifier: str,
+    vocab_prefix: str | None,
+) -> str | None:
+    for node in graph_index.values():
+        if not _node_has_type(node, "OntologySourceReference"):
+            continue
+        source_iri = _ontology_source_iri(node)
+        if source_iri is None:
+            continue
+        name = node.get("name")
+        name_match = vocab_prefix is not None and isinstance(name, str) and name.casefold() == vocab_prefix.casefold()
+        if name_match or identifier.startswith(source_iri):
+            return source_iri
+    return None
+
+
+def _defined_term(
+    text: str,
+    identifier: str,
+    graph_index: dict[str, JsonObject],
+    vocab_prefix: str | None,
+) -> JsonObject:
+    term: JsonObject = {"@type": "DefinedTerm", "name": text, "identifier": identifier}
+    vocabulary = _vocabulary_iri_for_term(graph_index, identifier, vocab_prefix)
+    if vocabulary is not None:
+        term["inDefinedTermSet"] = {"@id": vocabulary}
+    return term
+
+
+def _append_per_term_keyword(
+    record: dict[str, JsonValue],
+    keyword: _PerTermKeyword,
+    graph_index: dict[str, JsonObject],
+) -> None:
+    if not keyword.text:
+        return
+    if keyword.identifier is None:
+        _extend_keywords(record, [keyword.text])
+        return
+    _extend_keywords(
+        record,
+        [_defined_term(keyword.text, keyword.identifier, graph_index, keyword.vocab_prefix)],
+    )
 
 
 def _split_semicolon_list(text: str) -> list[str]:
@@ -484,6 +605,8 @@ def _consume_mapped_comment(
     text_str: str,
     record: dict[str, JsonValue],
     creator_orgs: _CreatorOrgBuffers,
+    *,
+    split_aggregate_keywords: bool,
 ) -> bool:
     """Apply first-class Comment mappings; return True when the Comment is consumed."""
     if name_key == _CREATOR_ORGANIZATION_COMMENT:
@@ -500,7 +623,8 @@ def _consume_mapped_comment(
         return True
     mapped = _LDComment_NAME_MAP.get(name_key)
     if mapped == "keywords":
-        _append_keywords(record, text_str)
+        if split_aggregate_keywords:
+            _append_keywords(record, text_str)
         return True
     if mapped == "inLanguage":
         record["inLanguage"] = text_str
@@ -509,20 +633,30 @@ def _consume_mapped_comment(
 
 
 def _materialize_single_comment(
-    item: JsonValue,
+    node: JsonObject | None,
     record: dict[str, JsonValue],
     graph_index: dict[str, JsonObject],
-    warn: Callable[[str], None],
     creator_orgs: _CreatorOrgBuffers,
+    *,
+    split_aggregate_keywords: bool,
 ) -> JsonObject | None:
-    node = _resolve_comment_node(item, graph_index, warn)
     if node is None:
         return None
     name = node.get("name")
     text = node.get("text")
     name_str = name if isinstance(name, str) else ""
     text_str = text if isinstance(text, str) else ""
-    if _consume_mapped_comment(name_str.casefold(), text_str, record, creator_orgs):
+    per_term = _parse_per_term_keyword(name_str, text_str)
+    if per_term is not None:
+        _append_per_term_keyword(record, per_term, graph_index)
+        return None
+    if _consume_mapped_comment(
+        name_str.casefold(),
+        text_str,
+        record,
+        creator_orgs,
+        split_aggregate_keywords=split_aggregate_keywords,
+    ):
         return None
     comment: JsonObject = {"@type": "Comment"}
     if name_str:
@@ -542,11 +676,22 @@ def _materialize_dataset_comments(
     if comment_value is None:
         return
     items = comment_value if isinstance(comment_value, list) else [comment_value]
+    nodes = [_resolve_comment_node(item, graph_index, warn) for item in items]
+    split_aggregate_keywords = not any(_node_is_per_term_keyword(node) for node in nodes)
     creator_orgs = _CreatorOrgBuffers(names=[], urls=[])
     inline_comments = [
         comment
-        for item in items
-        if (comment := _materialize_single_comment(item, record, graph_index, warn, creator_orgs)) is not None
+        for node in nodes
+        if (
+            comment := _materialize_single_comment(
+                node,
+                record,
+                graph_index,
+                creator_orgs,
+                split_aggregate_keywords=split_aggregate_keywords,
+            )
+        )
+        is not None
     ]
     if inline_comments:
         record["comment"] = cast(JsonValue, inline_comments)
