@@ -27,9 +27,13 @@ ARG GIT_VERSION=2.54.1-r0
 ARG ZLIB_VERSION=1.4-r0
 ARG TZDATA_VERSION=2026f-r0
 ARG MUSL_UTILS_VERSION=1.2.6-r3
-ARG LIBSSL3_VERSION=3.5.9-r1
+ARG LIBSSL3_VERSION=3.5.10-r0
 # Transitive (git/curl); pin explicitly so Trivy HIGH CVEs get --upgrade'd.
 ARG LIBEXPAT_VERSION=2.11.0-r0
+# Base image packages. A newer apk revision can ship before the next alpine tag.
+ARG BUSYBOX_VERSION=1.37.0-r32
+ARG BUSYBOX_BINSH_VERSION=1.37.0-r32
+ARG SSL_CLIENT_VERSION=1.37.0-r32
 RUN apk add --no-cache --upgrade \
         "ca-certificates=${CA_CERTIFICATES_VERSION}" \
         "curl=${CURL_VERSION}" \
@@ -39,6 +43,9 @@ RUN apk add --no-cache --upgrade \
         "musl-utils=${MUSL_UTILS_VERSION}" \
         "libssl3=${LIBSSL3_VERSION}" \
         "libexpat=${LIBEXPAT_VERSION}" \
+        "busybox=${BUSYBOX_VERSION}" \
+        "busybox-binsh=${BUSYBOX_BINSH_VERSION}" \
+        "ssl_client=${SSL_CLIENT_VERSION}" \
     && addgroup -S -g "${RUNTIME_GID}" "${RUNTIME_USER}" \
     && adduser -S -u "${RUNTIME_UID}" -H -G "${RUNTIME_USER}" "${RUNTIME_USER}" \
     && chown "${RUNTIME_USER}:${RUNTIME_USER}" /api \
