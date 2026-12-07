@@ -28,7 +28,8 @@ find_remote_cli() {
 install_extension_soft() {
   local ext_id="$1"
   local remote_cli="$2"
-  if "$remote_cli" --list-extensions 2>/dev/null | grep -qxF "${ext_id}"; then
+  # SC2337: grep -q in a pipe under pipefail is racy — feed via process substitution.
+  if grep -qxF "${ext_id}" < <("$remote_cli" --list-extensions 2>/dev/null); then
     echo "${ext_id} already installed"
     return 0
   fi
