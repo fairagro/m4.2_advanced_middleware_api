@@ -324,6 +324,16 @@
       "depNameTemplate": "yannh/kubeconform",
       "extractVersionTemplate": "^v?(?<version>.*)$",
       "autoReplaceStringTemplate": "KUBECONFORM_VERSION=v{{newValue}}"
+    },
+    {
+      "description": "git-lfs pin in versions.env",
+      "customType": "regex",
+      "managerFilePatterns": ["/^versions\\.env$/"],
+      "matchStrings": ["GIT_LFS_VERSION=v(?<currentValue>[^\\s#]+)"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "git-lfs/git-lfs",
+      "extractVersionTemplate": "^v?(?<version>.*)$",
+      "autoReplaceStringTemplate": "GIT_LFS_VERSION=v{{newValue}}"
     }
   ],
 

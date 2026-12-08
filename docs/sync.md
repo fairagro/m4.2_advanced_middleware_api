@@ -30,15 +30,15 @@ and skip via dispatch when needed.
 
 ## Dev Container overlay + pin ownership (#352 / #354)
 
-| Surface                                       | Who                                                       | Notes                                                                   |
-| --------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Product `.devcontainer/*` + `.python-version` | **`python-product` only** (api / sql_to_arc / harvester)  | Verbatim sync; see [`devcontainer.md`](devcontainer.md)                 |
-| Infra GitOps Dev Container                    | **Infra-owned** until adoption                            | Not on `foundation` / `gitops` / `infra-consumer` allow                 |
-| Pin file `versions.env`                       | **`foundation`** (products + Infra)                       | One pin SoT; unused keys on Infra are no-ops until something reads them |
-| Renovate config + workflow                    | **`foundation`** (products + Infra)                       | `renovate.json`, `.github/workflows/renovate.yml`, `docs/renovate.md`   |
-| Shared / foundation-eligible pin _intent_     | Helm, **minikube** (today), git-lfs eligible, shared CLIs | Documented buckets; still one file                                      |
-| python-product pin _intent_                   | Python/uv, CST, Trivy, Renovate CLI, git-cliff, …         | Same `versions.env`; product image/hooks consume them                   |
-| Infra-owned until adoption                    | **argocd**, **kind**, **ct** (chart-testing)              | Stay on Infra’s image                                                   |
+| Surface                                       | Who                                                                           | Notes                                                                   |
+| --------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Product `.devcontainer/*` + `.python-version` | **`python-product` only** (api / sql_to_arc / harvester)                      | Verbatim sync; see [`devcontainer.md`](devcontainer.md)                 |
+| Infra GitOps Dev Container                    | **Infra-owned** until adoption                                                | Not on `foundation` / `gitops` / `infra-consumer` allow                 |
+| Pin file `versions.env`                       | **`foundation`** (products + Infra)                                           | One pin SoT; unused keys on Infra are no-ops until something reads them |
+| Renovate config + workflow                    | **`foundation`** (products + Infra)                                           | `renovate.json`, `.github/workflows/renovate.yml`, `docs/renovate.md`   |
+| Shared / foundation-eligible pin _intent_     | Helm, **minikube** (today), **git-lfs** (required image install), shared CLIs | Documented buckets; still one file                                      |
+| python-product pin _intent_                   | Python/uv, CST, Trivy, Renovate CLI, git-cliff, …                             | Same `versions.env`; product image/hooks consume them                   |
+| Infra-owned until adoption                    | **argocd**, **kind**, **ct** (chart-testing)                                  | Stay on Infra’s image                                                   |
 
 Planned product toolchain swap **minikube → kind** is **not** part of the #352 contract:
 [Devinfra #364](https://github.com/fairagro/m4.2_middleware_devinfra/issues/364), API smoke docs

@@ -26,6 +26,7 @@ ARG KUBECONFORM_VERSION
 ARG TRIVY_VERSION
 ARG RENOVATE_VERSION
 ARG GIT_CLIFF_VERSION
+ARG GIT_LFS_VERSION
 ARG NODE_VERSION
 ARG NPM_VERSION
 ARG OPENSPEC_VERSION
@@ -132,6 +133,11 @@ RUN curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_
 RUN curl -fsSL "https://github.com/orhun/git-cliff/releases/download/${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION#v}-x86_64-unknown-linux-gnu.tar.gz" \
         | tar -xz --strip-components=1 -C /usr/local/bin "git-cliff-${GIT_CLIFF_VERSION#v}/git-cliff" && \
         chmod +x /usr/local/bin/git-cliff
+
+# ── Git LFS (binary only; product owns git lfs install / hooks — no --system) ─
+RUN curl -fsSL "https://github.com/git-lfs/git-lfs/releases/download/${GIT_LFS_VERSION}/git-lfs-linux-amd64-${GIT_LFS_VERSION}.tar.gz" \
+        | tar -xz --strip-components=1 -C /usr/local/bin "git-lfs-${GIT_LFS_VERSION#v}/git-lfs" && \
+        chmod +x /usr/local/bin/git-lfs
 
 # ── Node.js (official binary tarball) ─────────────────────────────────────────
 RUN curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \

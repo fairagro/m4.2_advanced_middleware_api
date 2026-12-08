@@ -131,7 +131,8 @@ fail() {
 if [[ "${ctype}" == "docs" && "${has_archive}" -eq 1 && "${has_planning}" -eq 0 && "${has_test}" -eq 0 &&
   "${has_other}" -eq 0 ]]; then
   subject_lc="$(printf '%s\n' "${subject}" | tr '[:upper:]' '[:lower:]')"
-  if printf '%s\n' "${subject_lc}" | grep -Eq '(^|[^a-z])archive([^a-z]|$)'; then
+  # SC2337: grep -q in a pipe under pipefail is racy — feed via <<< (ShellCheck 0.12).
+  if grep -Eq '(^|[^a-z])archive([^a-z]|$)' <<< "${subject_lc}"; then
     fail "OpenSpec archive commits must use type 'chore' (optional scope openspec), not 'docs'"
   fi
 fi

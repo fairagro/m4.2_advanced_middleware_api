@@ -56,22 +56,21 @@ cwd basename (`workspace`). The synced [`.devcontainer/starship.toml`](../.devco
 On sync, Prettier + markdownlint-cli2 (and their extensions) **replace or supplement** prior product markdown
 format/lint setups. Prefer `signageos.signageos-vscode-sops` (Open VSX / Cursor) over `shipitsmarter.sops-edit`.
 
-**Git LFS** is **shared-eligible** in the #352 pin-ownership table (fleet may pin it later) but is **not** a required
-install on today’s product image or shared hook installer. Products that need it (e.g. sql-to-arc) own install and hook
-overlays entirely in the product repo (independent of Devinfra). Shared `setup-git-hooks.sh` installs a **dispatcher**
-(`.git/hooks/pre-push`) plus shared `.git/hooks/pre-push.d/50-quality`; it does not remove foreign `pre-push.d`
-fragments or manage LFS `post-*` hooks. Products add numbered fragments under `pre-push.d/` (e.g. `10-git-lfs` before
-`50-quality`). Shared postCreate does **not** hard-code `install-dev-hooks.sh` / `setup-git-lfs.sh`; optional product
-work runs via **`scripts/devcontainer-post-create.d/*.sh`** (sorted, T-late, hard-fail if present and non-executable or
-non-zero). Do **not** edit synced JSON `postCreate` for LFS.
+**Git LFS** (`git-lfs`) is a **required** shared image install at `GIT_LFS_VERSION` (GitHub release binary on `PATH`).
+The shared Dockerfile does **not** run `git lfs install --system` — filter/hook setup stays product-owned. Shared
+`setup-git-hooks.sh` installs a **dispatcher** (`.git/hooks/pre-push`) plus shared `.git/hooks/pre-push.d/50-quality`;
+it does not remove foreign `pre-push.d` fragments or manage LFS `post-*` hooks. Products that use LFS add numbered
+fragments under `pre-push.d/` (e.g. `10-git-lfs` before `50-quality`) and optional
+**`scripts/devcontainer-post-create.d/*.sh`** for `git lfs install` / repo filters (sorted, T-late, hard-fail if present
+and non-executable or non-zero). Do **not** edit synced JSON `postCreate` for LFS.
 
 ### Pin ownership (product vs Infra)
 
-| Bucket                       | Examples                                                                                                                                                                               | Notes                                                                                                         |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Shared / foundation-eligible | Helm, **minikube** (current product local cluster), git-lfs (eligible, not required install today), Node/npm/OpenSpec/Prettier/markdownlint, gitleaks, **kubeconform**, starship, yq/… | Intent buckets in [`sync.md`](sync.md#dev-container-overlay--pin-ownership-352--354); one file `versions.env` |
-| python-product               | Python/uv, CST, Trivy, Renovate CLI, git-cliff, product-app pins                                                                                                                       | Same `versions.env` + this image                                                                              |
-| Infra-owned until adoption   | argocd, **kind**, **ct** (chart-testing)                                                                                                                                               | Infra GitOps image only                                                                                       |
+| Bucket                       | Examples                                                                                                                                                                     | Notes                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Shared / foundation-eligible | Helm, **minikube** (current product local cluster), **git-lfs** (required image install), Node/npm/OpenSpec/Prettier/markdownlint, gitleaks, **kubeconform**, starship, yq/… | Intent buckets in [`sync.md`](sync.md#dev-container-overlay--pin-ownership-352--354); one file `versions.env` |
+| python-product               | Python/uv, CST, Trivy, Renovate CLI, git-cliff, product-app pins                                                                                                             | Same `versions.env` + this image                                                                              |
+| Infra-owned until adoption   | argocd, **kind**, **ct** (chart-testing)                                                                                                                                     | Infra GitOps image only                                                                                       |
 
 Replacing product **minikube → kind** is a separate Feature
 ([#364](https://github.com/fairagro/m4.2_middleware_devinfra/issues/364)); API local smoke docs:
@@ -115,6 +114,7 @@ git-cliff --version
 | Area            | Tools                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------- |
 | GitHub / Node   | `gh`, Node, pinned `npm`, OpenSpec, Prettier, markdownlint-cli2, Renovate                      |
+| Git             | `git-lfs` (`GIT_LFS_VERSION`; binary only — product owns `git lfs install` / hooks)            |
 | Release bump    | `git-cliff` (`GIT_CLIFF_VERSION`; `scripts/detect-version-bump.sh` for `version_bump=auto`)    |
 | Python          | `uv` + pinned Python; quality CLIs via `uv sync` / pre-commit (ruff, …)                        |
 | Query / lint    | `jq`, `yq`, `xq`, `yamlfmt`, `hadolint`, `actionlint`, `kubeconform`                           |
