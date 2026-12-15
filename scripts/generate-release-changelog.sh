@@ -122,7 +122,8 @@ rm -f "${CLIFF_ERR}"
 
 # Trim and treat whitespace-only / header-only empties as no entries.
 BODY_TRIMMED="$(printf '%s' "${CHANGELOG_BODY}" | sed -e 's/[[:space:]]*$//' | sed -e '/./,$!d')"
-if [[ -z "${BODY_TRIMMED}" ]] || ! printf '%s\n' "${BODY_TRIMMED}" | grep -qE '^- '; then
+# SC2337: grep -q in a pipe under pipefail is racy — feed via <<< (ShellCheck 0.12).
+if [[ -z "${BODY_TRIMMED}" ]] || ! grep -qE '^- ' <<< "${BODY_TRIMMED}"; then
   echo "generate-release-changelog: empty changelog (surface=${SURFACE}, range=${RANGE_ARGS[*]:-<root>})" >&2
   emit_placeholder "No Conventional Commits changelog entries for this release range."
   # Still offer compare link when we have both tags.
