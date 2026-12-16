@@ -44,6 +44,9 @@ _LDComment_NAME_MAP = {
 _CREATOR_ORGANIZATION_COMMENT = "creator organization"
 _CREATOR_ORGANIZATION_URL_COMMENT = "creator organization url"
 _LANDING_PAGE_COMMENT = "landing page"
+_RDI_COMMENT = "rdi"
+_RDI_DESCRIPTION_COMMENT = "rdi description"
+_RDI_URL_COMMENT = "rdi url"
 _KEYWORD_COMMENT_WORD = "keyword"
 _DDC_VOCAB_PREFIX = "DDC"
 _BOUNDING_BOX_PARAM = "bounding box"
@@ -68,6 +71,23 @@ class _BoundingBox:
 class _CreatorOrgBuffers:
     names: list[str]
     urls: list[str]
+
+
+@dataclass
+class _RdiCatalogBuffers:
+    """Investigation RDI Comments collected for ``includedInDataCatalog``."""
+
+    name: str | None = None
+    description: str | None = None
+    url: str | None = None
+
+
+@dataclass
+class _CommentMaterializeBuffers:
+    """Buffers filled while consuming first-class Dataset Comments."""
+
+    creator_orgs: _CreatorOrgBuffers
+    rdi_catalog: _RdiCatalogBuffers
 
 
 @dataclass(frozen=True)
@@ -600,26 +620,62 @@ def _resolve_comment_node(
     return node
 
 
-def _consume_mapped_comment(
+def _buffer_creator_org_comment(
     name_key: str,
     text_str: str,
-    record: dict[str, JsonValue],
     creator_orgs: _CreatorOrgBuffers,
-    *,
-    split_aggregate_keywords: bool,
 ) -> bool:
-    """Apply first-class Comment mappings; return True when the Comment is consumed."""
+    """Buffer Creator Organization / URL Comment text; return True when consumed."""
     if name_key == _CREATOR_ORGANIZATION_COMMENT:
         creator_orgs.names.extend(_split_semicolon_list(text_str))
         return True
     if name_key == _CREATOR_ORGANIZATION_URL_COMMENT:
         creator_orgs.urls.extend(_split_semicolon_list(text_str))
         return True
+    return False
+
+
+def _buffer_rdi_comment(
+    name_key: str,
+    text_str: str,
+    rdi_catalog: _RdiCatalogBuffers,
+) -> bool:
+    """Buffer RDI / Description / URL Comment text; return True when consumed."""
+    if name_key == _RDI_COMMENT:
+        rdi_catalog.name = text_str
+        return True
+    if name_key == _RDI_DESCRIPTION_COMMENT:
+        rdi_catalog.description = text_str
+        return True
+    if name_key == _RDI_URL_COMMENT:
+        rdi_catalog.url = text_str
+        return True
+    return False
+
+
+def _apply_landing_page_comment(text_str: str, record: dict[str, JsonValue]) -> None:
+    """Set Dataset ``url`` from Landing Page Comment text when unset."""
+    # IRI as ``{"@id": …}`` so catalog compact keeps the ``url`` term (not ``schema:url``).
+    landing_url = text_str.strip()
+    if "url" not in record and landing_url:
+        record["url"] = {"@id": landing_url}
+
+
+def _consume_mapped_comment(
+    name_key: str,
+    text_str: str,
+    record: dict[str, JsonValue],
+    buffers: _CommentMaterializeBuffers,
+    *,
+    split_aggregate_keywords: bool,
+) -> bool:
+    """Apply first-class Comment mappings; return True when the Comment is consumed."""
+    if _buffer_creator_org_comment(name_key, text_str, buffers.creator_orgs):
+        return True
     if name_key == _LANDING_PAGE_COMMENT:
-        # IRI as ``{"@id": …}`` so catalog compact keeps the ``url`` term (not ``schema:url``).
-        landing_url = text_str.strip()
-        if "url" not in record and landing_url:
-            record["url"] = {"@id": landing_url}
+        _apply_landing_page_comment(text_str, record)
+        return True
+    if _buffer_rdi_comment(name_key, text_str, buffers.rdi_catalog):
         return True
     mapped = _LDComment_NAME_MAP.get(name_key)
     if mapped == "keywords":
@@ -632,11 +688,31 @@ def _consume_mapped_comment(
     return False
 
 
+def _apply_included_in_data_catalog(
+    record: dict[str, JsonValue],
+    rdi_catalog: _RdiCatalogBuffers,
+) -> None:
+    """Set ``includedInDataCatalog`` from buffered RDI Comments when name is non-empty."""
+    name = (rdi_catalog.name or "").strip()
+    if not name:
+        return
+    catalog: JsonObject = {
+        "@type": "DataCatalog",
+        "name": name,
+        "description": (rdi_catalog.description or "").strip(),
+    }
+    catalog_url = (rdi_catalog.url or "").strip()
+    if catalog_url:
+        # IRI as ``{"@id": …}`` so catalog compact keeps the ``url`` term (not ``schema:url``).
+        catalog["url"] = {"@id": catalog_url}
+    record["includedInDataCatalog"] = cast(JsonValue, catalog)
+
+
 def _materialize_single_comment(
     node: JsonObject | None,
     record: dict[str, JsonValue],
     graph_index: dict[str, JsonObject],
-    creator_orgs: _CreatorOrgBuffers,
+    buffers: _CommentMaterializeBuffers,
     *,
     split_aggregate_keywords: bool,
 ) -> JsonObject | None:
@@ -654,7 +730,7 @@ def _materialize_single_comment(
         name_str.casefold(),
         text_str,
         record,
-        creator_orgs,
+        buffers,
         split_aggregate_keywords=split_aggregate_keywords,
     ):
         return None
@@ -678,7 +754,10 @@ def _materialize_dataset_comments(
     items = comment_value if isinstance(comment_value, list) else [comment_value]
     nodes = [_resolve_comment_node(item, graph_index, warn) for item in items]
     split_aggregate_keywords = not any(_node_is_per_term_keyword(node) for node in nodes)
-    creator_orgs = _CreatorOrgBuffers(names=[], urls=[])
+    buffers = _CommentMaterializeBuffers(
+        creator_orgs=_CreatorOrgBuffers(names=[], urls=[]),
+        rdi_catalog=_RdiCatalogBuffers(),
+    )
     inline_comments = [
         comment
         for node in nodes
@@ -687,7 +766,7 @@ def _materialize_dataset_comments(
                 node,
                 record,
                 graph_index,
-                creator_orgs,
+                buffers,
                 split_aggregate_keywords=split_aggregate_keywords,
             )
         )
@@ -697,8 +776,9 @@ def _materialize_dataset_comments(
         record["comment"] = cast(JsonValue, inline_comments)
     _append_organization_creators(
         record,
-        _build_creator_organizations(creator_orgs.names, creator_orgs.urls),
+        _build_creator_organizations(buffers.creator_orgs.names, buffers.creator_orgs.urls),
     )
+    _apply_included_in_data_catalog(record, buffers.rdi_catalog)
 
 
 def _materialize_citation(
