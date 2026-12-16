@@ -45,6 +45,7 @@ _CREATOR_ORGANIZATION_COMMENT = "creator organization"
 _CREATOR_ORGANIZATION_URL_COMMENT = "creator organization url"
 _LANDING_PAGE_COMMENT = "landing page"
 _KEYWORD_COMMENT_WORD = "keyword"
+_SUBJECT_COMMENT_WORD = "subject"
 _DDC_VOCAB_PREFIX = "DDC"
 _BOUNDING_BOX_PARAM = "bounding box"
 _BOX_COORD_COUNT = 4
@@ -451,6 +452,20 @@ def _extend_keywords(record: dict[str, JsonValue], values: Sequence[JsonValue]) 
     record["keywords"] = [existing, *keyword_values]
 
 
+def _extend_about(record: dict[str, JsonValue], values: Sequence[JsonValue]) -> None:
+    if not values:
+        return
+    about_values = list(values)
+    existing = record.get("about")
+    if existing is None:
+        record["about"] = about_values[0] if len(about_values) == 1 else about_values
+        return
+    if isinstance(existing, list):
+        record["about"] = [*existing, *about_values]
+        return
+    record["about"] = [existing, *about_values]
+
+
 def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
     if node is None:
         return False
@@ -458,16 +473,29 @@ def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
     return isinstance(name, str) and _per_term_payload(name) is not None
 
 
-def _per_term_payload(name: str) -> str | None:
-    """Return the bracket payload of a ``keyword [...]`` name, or None."""
+def _bracket_payload(name: str, word: str) -> str | None:
+    """Return the bracket payload of a ``{word} [...]`` name, or None."""
     rest = name.strip()
-    word_len = len(_KEYWORD_COMMENT_WORD)
-    if len(rest) < word_len or rest[:word_len].casefold() != _KEYWORD_COMMENT_WORD:
+    word_len = len(word)
+    if len(rest) < word_len or rest[:word_len].casefold() != word:
         return None
     bracket = rest[word_len:].strip()
     if not bracket.startswith("[") or not bracket.endswith("]"):
         return None
     return bracket[1:-1].strip()
+
+
+def _per_term_payload(name: str) -> str | None:
+    """Return the bracket payload of a ``keyword [...]`` name, or None."""
+    return _bracket_payload(name, _KEYWORD_COMMENT_WORD)
+
+
+def _subject_term_iri(name: str) -> str | None:
+    """Return the http(s) IRI from a ``subject [<IRI>]`` name, or None."""
+    payload = _bracket_payload(name, _SUBJECT_COMMENT_WORD)
+    if payload is None:
+        return None
+    return _http_term_iri(payload)
 
 
 def _http_term_iri(value: str) -> str | None:
@@ -646,6 +674,14 @@ def _materialize_single_comment(
     text = node.get("text")
     name_str = name if isinstance(name, str) else ""
     text_str = text if isinstance(text, str) else ""
+    subject_iri = _subject_term_iri(name_str)
+    if subject_iri is not None:
+        if text_str:
+            _extend_about(
+                record,
+                [_defined_term(text_str, subject_iri, graph_index, None)],
+            )
+        return None
     per_term = _parse_per_term_keyword(name_str, text_str)
     if per_term is not None:
         _append_per_term_keyword(record, per_term, graph_index)

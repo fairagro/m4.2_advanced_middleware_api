@@ -1,4 +1,4 @@
-"""Deployment RDI registry entries (identifier + optional description/URL)."""
+"""Deployment RDI registry entries (identifier + optional description/URL/subject)."""
 
 from __future__ import annotations
 
@@ -12,11 +12,61 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 logger = logging.getLogger(__name__)
 
 _RDI_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]+$")
+_HTTP_IRI_PREFIXES = ("http://", "https://")
 
 _BARE_STRING_KNOWN_RDIS_REJECTED = (
     "Bare string entries in known_rdis are no longer accepted; use objects with 'id' and "
     "optional 'description'/'url' (e.g. {id: edal, description: …, url: …})."
 )
+
+
+def _require_http_iri(value: str, *, field_name: str) -> str:
+    """Return stripped IRI or raise when not an absolute http(s) URI without spaces."""
+    stripped = value.strip()
+    if not stripped or " " in stripped or not stripped.lower().startswith(_HTTP_IRI_PREFIXES):
+        msg = f"{field_name} must be a non-empty http(s) IRI without spaces; got {value!r}."
+        raise ValueError(msg)
+    return stripped
+
+
+class RdiDefaultSubject(BaseModel):
+    """Optional PMS Subject fallback for one RDI (AGROVOC term URI + label)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    uri: Annotated[str, Field(description="Term URI (http/https), e.g. AGROVOC concept")]
+    label: Annotated[str, Field(description="Human-readable term label")]
+    vocabulary_uri: Annotated[
+        str | None,
+        Field(description="Optional vocabulary / DefinedTermSet IRI for OntologySourceReference"),
+    ] = None
+
+    @field_validator("uri")
+    @classmethod
+    def validate_uri(cls, uri: str) -> str:
+        """Reject non-http(s) term URIs."""
+        return _require_http_iri(uri, field_name="default_subject.uri")
+
+    @field_validator("label")
+    @classmethod
+    def validate_label(cls, label: str) -> str:
+        """Reject blank labels."""
+        stripped = label.strip()
+        if not stripped:
+            msg = "default_subject.label must be a non-empty string."
+            raise ValueError(msg)
+        return stripped
+
+    @field_validator("vocabulary_uri")
+    @classmethod
+    def validate_vocabulary_uri(cls, vocabulary_uri: str | None) -> str | None:
+        """Allow omit/null; otherwise require http(s) IRI."""
+        if vocabulary_uri is None:
+            return None
+        stripped = vocabulary_uri.strip()
+        if not stripped:
+            return None
+        return _require_http_iri(stripped, field_name="default_subject.vocabulary_uri")
 
 
 class RdiRegistryEntry(BaseModel):
@@ -27,6 +77,10 @@ class RdiRegistryEntry(BaseModel):
     id: Annotated[str, Field(description="RDI identifier (auth allowlist key)")]
     description: Annotated[str, Field(description="Human-readable infrastructure summary")] = ""
     url: Annotated[str, Field(description="Canonical infrastructure URL")] = ""
+    default_subject: Annotated[
+        RdiDefaultSubject | None,
+        Field(description="Optional Subject fallback when the ARC lacks that term URI"),
+    ] = None
 
     @model_validator(mode="before")
     @classmethod

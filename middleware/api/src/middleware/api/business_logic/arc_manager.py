@@ -22,6 +22,7 @@ from middleware.api.business_logic.exceptions import (
 )
 from middleware.api.business_logic.ports import TaskDispatcher
 from middleware.api.business_logic.rdi_comments import enrich_investigation_rdi_comments
+from middleware.api.business_logic.subject_comments import enrich_investigation_default_subject
 from middleware.api.business_logic.task_payloads import ArcSyncTask
 from middleware.api.document_store import (
     ArcIdentityConflictError,
@@ -163,6 +164,10 @@ class ArcManager:
                     rdi=rdi,
                     description=entry.description,
                     url=entry.url,
+                )
+                enrich_investigation_default_subject(
+                    arc_content,
+                    default_subject=entry.default_subject,
                 )
                 doc_result = await self._doc_store.store_arc(
                     rdi,
