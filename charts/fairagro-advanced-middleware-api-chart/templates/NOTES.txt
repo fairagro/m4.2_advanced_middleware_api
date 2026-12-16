@@ -24,8 +24,11 @@
 {{- $clientTls := .Values.api.httpRoute.clientTls | default dict }}
 
 2. Gateway API HTTPRoute is enabled for this release.
-   - Server TLS for platform hostnames (e.g. *.fairagro.net) is owned by the parent
-     Gateway / ListenerSet — this chart does not create a Certificate for that path.
+   - For Fairagro public hostnames (e.g. *.fairagro.net), Gateway HTTPRoute with optional
+     chart SnippetsFilter client TLS is the recommended path; Ingress nginx client mTLS is
+     legacy / local-smoke oriented.
+   - Server TLS for platform hostnames is owned by the parent Gateway / ListenerSet — this
+     chart does not create a Certificate for that path.
    - The Helm release namespace ({{ .Release.Namespace }}) MUST be allowed by the
      target ListenerSet allowlist (currently fairagro-advanced-middleware on platform
      inventories).
@@ -34,8 +37,12 @@
      (CA path {{ include "fairagro-advanced-middleware-api-chart.clientTlsCaPath" . }}).
      Platform must mount that CA on the Gateway dataplane and enable NGF snippets.
 {{- else }}
-   - Gateway client TLS (SnippetsFilter) is off; Ingress may still provide nginx
-     client mTLS during transition. Fairagro Ingress-off cutover: issue #741.
+   - Gateway client TLS (SnippetsFilter) is off. For Fairagro hostnames prefer enabling
+     api.httpRoute.clientTls rather than Ingress nginx mTLS.
+{{- end }}
+{{- if and .Values.api.ingress.mtlsEnabled $clientTls.enabled }}
+   - WARNING: both api.ingress.mtlsEnabled and api.httpRoute.clientTls.enabled are true.
+     Do not dual-run optional client TLS on Ingress and Gateway; disable one path.
 {{- end }}
 {{- range .Values.api.httpRoute.hostnames }}
    - hostname: {{ . }}
