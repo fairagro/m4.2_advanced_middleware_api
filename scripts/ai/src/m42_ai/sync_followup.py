@@ -232,7 +232,7 @@ def render_followup_body(
         text = path.read_text(encoding="utf-8")
     else:
         text = (
-            "## Type\n\nTask\n\n## Problem\n\n"
+            "## Problem\n\n"
             "Devinfra sync follow-up `{stable_id}`.\n\n"
             "## Links\n\n- Source PR: {source_pr_url}\n- Source SHA: {source_sha}\n"
         )
