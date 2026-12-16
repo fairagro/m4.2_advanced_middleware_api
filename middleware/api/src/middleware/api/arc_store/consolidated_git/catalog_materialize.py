@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
+from urllib.parse import urlsplit, urlunsplit
 
 from middleware.shared.json_types import CatalogDatasetRecord, JsonObject, JsonValue, RoCrateContent
 
@@ -48,6 +49,7 @@ _RDI_COMMENT = "rdi"
 _RDI_DESCRIPTION_COMMENT = "rdi description"
 _RDI_URL_COMMENT = "rdi url"
 _KEYWORD_COMMENT_WORD = "keyword"
+_SUBJECT_COMMENT_WORD = "subject"
 _DDC_VOCAB_PREFIX = "DDC"
 _BOUNDING_BOX_PARAM = "bounding box"
 _BOX_COORD_COUNT = 4
@@ -407,7 +409,9 @@ def _materialize_single_person(
 
 
 def _is_http_iri(value: str) -> bool:
-    return value.startswith("http://") or value.startswith("https://")
+    """Return whether ``value`` is an absolute http(s) IRI (scheme case-insensitive)."""
+    lowered = value.casefold()
+    return lowered.startswith("http://") or lowered.startswith("https://")
 
 
 def _license_from_node(license_node: JsonObject) -> JsonObject | None:
@@ -471,6 +475,60 @@ def _extend_keywords(record: dict[str, JsonValue], values: Sequence[JsonValue]) 
     record["keywords"] = [existing, *keyword_values]
 
 
+def _normalize_http_iri(iri: str) -> str:
+    """Lowercase scheme and host; keep path/query/fragment unchanged."""
+    parts = urlsplit(iri.strip())
+    if not parts.scheme:
+        return iri.strip()
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
+
+
+def _about_term_identifier(value: JsonValue) -> str | None:
+    if isinstance(value, dict):
+        identifier = value.get("identifier")
+        return identifier if isinstance(identifier, str) else None
+    return None
+
+
+def _subject_display_name(text: str, iri: str) -> str:
+    """Prefer Comment text; fall back to the IRI path segment when text is blank."""
+    stripped = text.strip()
+    if stripped:
+        return stripped
+    path = urlsplit(iri).path.rstrip("/")
+    segment = path.rsplit("/", 1)[-1] if path else ""
+    return segment or iri
+
+
+def _extend_about(record: dict[str, JsonValue], values: Sequence[JsonValue]) -> None:
+    if not values:
+        return
+    existing = record.get("about")
+    existing_list: list[JsonValue] = []
+    if isinstance(existing, list):
+        existing_list = list(existing)
+    elif existing is not None:
+        existing_list = [existing]
+    seen = {
+        _normalize_http_iri(identifier)
+        for identifier in (_about_term_identifier(item) for item in existing_list)
+        if isinstance(identifier, str)
+    }
+    about_values: list[JsonValue] = []
+    for value in values:
+        identifier = _about_term_identifier(value)
+        if isinstance(identifier, str):
+            key = _normalize_http_iri(identifier)
+            if key in seen:
+                continue
+            seen.add(key)
+        about_values.append(value)
+    if not about_values:
+        return
+    merged = [*existing_list, *about_values]
+    record["about"] = merged[0] if len(merged) == 1 else merged
+
+
 def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
     if node is None:
         return False
@@ -478,11 +536,11 @@ def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
     return isinstance(name, str) and _per_term_payload(name) is not None
 
 
-def _per_term_payload(name: str) -> str | None:
-    """Return the bracket payload of a ``keyword [...]`` name, or None."""
+def _bracket_payload(name: str, word: str) -> str | None:
+    """Return the bracket payload of a ``{word} [...]`` name, or None."""
     rest = name.strip()
-    word_len = len(_KEYWORD_COMMENT_WORD)
-    if len(rest) < word_len or rest[:word_len].casefold() != _KEYWORD_COMMENT_WORD:
+    word_len = len(word)
+    if len(rest) < word_len or rest[:word_len].casefold() != word:
         return None
     bracket = rest[word_len:].strip()
     if not bracket.startswith("[") or not bracket.endswith("]"):
@@ -490,10 +548,24 @@ def _per_term_payload(name: str) -> str | None:
     return bracket[1:-1].strip()
 
 
+def _per_term_payload(name: str) -> str | None:
+    """Return the bracket payload of a ``keyword [...]`` name, or None."""
+    return _bracket_payload(name, _KEYWORD_COMMENT_WORD)
+
+
+def _subject_term_iri(name: str) -> str | None:
+    """Return the http(s) IRI from a ``subject [<IRI>]`` name, or None."""
+    payload = _bracket_payload(name, _SUBJECT_COMMENT_WORD)
+    if payload is None:
+        return None
+    return _http_term_iri(payload)
+
+
 def _http_term_iri(value: str) -> str | None:
     candidate = value.strip()
     if _is_http_iri(candidate) and " " not in candidate:
-        return candidate
+        # Canonicalize scheme/host so uppercase schemes accepted at ingest still materialize.
+        return _normalize_http_iri(candidate)
     return None
 
 
@@ -722,6 +794,20 @@ def _materialize_single_comment(
     text = node.get("text")
     name_str = name if isinstance(name, str) else ""
     text_str = text if isinstance(text, str) else ""
+    subject_iri = _subject_term_iri(name_str)
+    if subject_iri is not None:
+        _extend_about(
+            record,
+            [
+                _defined_term(
+                    _subject_display_name(text_str, subject_iri),
+                    subject_iri,
+                    graph_index,
+                    None,
+                )
+            ],
+        )
+        return None
     per_term = _parse_per_term_keyword(name_str, text_str)
     if per_term is not None:
         _append_per_term_keyword(record, per_term, graph_index)

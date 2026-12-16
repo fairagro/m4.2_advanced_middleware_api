@@ -28,7 +28,9 @@ config:
   #
   # Top-level git_repo / gitlab_api / consolidated_git and nested
   # arc_store.gitlab_api are no longer accepted (hard cut — see NOTES.txt).
-  # Object form only: {id, description?, url?}.
+  # Object form only: {id, description?, url?, default_subject?}.
+  # default_subject defaults to AGROVOC c_49876 (agricultural sciences).
+  # Override {uri, label, vocabulary_uri?} per RDI, or set null to disable.
   known_rdis:
     - id: bonares
     - id: edal

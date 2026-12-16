@@ -14,6 +14,7 @@ from middleware.api.business_logic import (
     BusinessLogic,
     BusinessLogicError,
     BusinessLogicFactory,
+    BusinessLogicPorts,
     InvalidJsonSemanticError,
     SetupError,
     TransientError,
@@ -27,6 +28,7 @@ from middleware.api.document_store import (
 )
 from middleware.api.document_store.arc_document import ArcEventType
 from middleware.api.document_store.harvest_document import HarvestDocument, HarvestStatistics
+from middleware.api.rdi_registry import RdiRegistryEntry
 from middleware.shared.api_models.common.models import ArcOperationResult, ArcStatus, HarvestStatus
 from middleware.shared.json_types import RoCrateContent
 
@@ -215,6 +217,53 @@ async def test_api_mode_create_or_update_success(
             has_changes=True,
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_create_or_update_arc_injects_registry_default_subject(
+    mock_store: MagicMock,
+    mock_doc_store: MagicMock,
+    api_ports: BusinessLogicPorts,
+) -> None:
+    """Ingest with omitted default_subject adds AGROVOC c_49876 Comment when missing."""
+    rdi = "edal"
+    config = MagicMock()
+    config.known_rdis = [RdiRegistryEntry(id=rdi)]
+    logic = BusinessLogic(config=config, store=mock_store, doc_store=mock_doc_store, ports=api_ports)
+    mock_doc_store.store_arc.return_value = ArcStoreResult(arc_id="arc_id", is_new=True, has_changes=True)
+    arc_data = minimal_rocrate_dict("ABC")
+
+    await logic.create_or_update_arc(rdi, arc_data, "client")
+
+    stored_arc = mock_doc_store.store_arc.call_args.args[1]
+    subject_names = [
+        node.get("name") for node in stored_arc["@graph"] if isinstance(node, dict) and node.get("@type") == "Comment"
+    ]
+    assert "subject [http://aims.fao.org/aos/agrovoc/c_49876]" in subject_names
+
+
+@pytest.mark.asyncio
+async def test_create_or_update_arc_skips_subject_when_default_null(
+    mock_store: MagicMock,
+    mock_doc_store: MagicMock,
+    api_ports: BusinessLogicPorts,
+) -> None:
+    """Registry ``default_subject: null`` must not inject a subject Comment."""
+    rdi = "edal"
+    config = MagicMock()
+    config.known_rdis = [RdiRegistryEntry(id=rdi, default_subject=None)]
+    logic = BusinessLogic(config=config, store=mock_store, doc_store=mock_doc_store, ports=api_ports)
+    mock_doc_store.store_arc.return_value = ArcStoreResult(arc_id="arc_id", is_new=True, has_changes=True)
+
+    await logic.create_or_update_arc(rdi, minimal_rocrate_dict("ABC"), "client")
+
+    stored_arc = mock_doc_store.store_arc.call_args.args[1]
+    subject_names = [
+        node.get("name")
+        for node in stored_arc["@graph"]
+        if isinstance(node, dict) and node.get("@type") == "Comment" and isinstance(node.get("name"), str)
+    ]
+    assert not any(name.casefold().startswith("subject [") for name in subject_names if isinstance(name, str))
 
 
 @pytest.mark.asyncio

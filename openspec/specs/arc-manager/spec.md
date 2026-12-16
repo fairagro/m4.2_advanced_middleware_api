@@ -295,3 +295,64 @@ exhaustion failure if a later success is recorded.
   consolidated store
 - **WHEN** the worker re-raises `TransientError`
 - **THEN** exactly one `CATALOG_PUSH_FAILED` event is appended on the harvest
+
+### Requirement: Per-RDI default subject on the deployment registry
+
+Each deployment RDI registry entry SHALL expose `default_subject` with a non-empty term URI (`http` or `https`), a
+human-readable label, and an optional vocabulary IRI. When the field is omitted in config, the system MUST use AGROVOC
+`c_49876` (`http://aims.fao.org/aos/agrovoc/c_49876`, label `agricultural sciences`, vocabulary
+`http://aims.fao.org/aos/agrovoc/`). Operators MAY override those values per RDI or set `default_subject` to null to
+disable injection for that RDI.
+
+#### Scenario: Omitted default_subject uses AGROVOC c_49876
+
+- **GIVEN** an authorized ingest RDI whose registry entry omits `default_subject`
+- **AND** a valid ARC without Comment `subject [http://aims.fao.org/aos/agrovoc/c_49876]`
+- **WHEN** the ARC is ingested
+- **THEN** the stored ARC body includes that Comment with text `agricultural sciences`
+
+#### Scenario: Null default_subject disables injection
+
+- **GIVEN** an authorized ingest RDI whose registry entry sets `default_subject` to null
+- **WHEN** a valid ARC is ingested
+- **THEN** the pipeline does not add any Investigation Comment whose name starts with `subject [` from the registry
+
+#### Scenario: Registry entry overrides default subject fields
+
+- **GIVEN** an authorized ingest RDI whose registry entry sets `default_subject` with term URI
+  `http://aims.fao.org/aos/agrovoc/c_7198` and label `soil science`
+- **WHEN** a valid ARC without that subject Comment is ingested
+- **THEN** the stored ARC body includes an Investigation Comment named
+  `subject [http://aims.fao.org/aos/agrovoc/c_7198]` whose text is `soil science`
+
+### Requirement: Inject per-RDI default subject Comment at most once on ingest
+
+After structural validation and before persist/content-hash, when the RDI registry has `default_subject`, ingest SHALL
+ensure exactly one Investigation Comment named `subject [<term-URI>]` for that URI. If present, leave it and other
+subject Comments unchanged; if absent, append it with the configured label. The enriched body MUST be stored and queued
+for Git sync.
+
+#### Scenario: Fallback adds missing default subject
+
+- **GIVEN** an authorized RDI with `default_subject` term URI `http://aims.fao.org/aos/agrovoc/c_49876`
+- **AND** a valid ARC with no Investigation Comment named `subject [http://aims.fao.org/aos/agrovoc/c_49876]`
+- **WHEN** the ARC is ingested
+- **THEN** the stored ARC includes that Comment exactly once
+- **AND** a scheduled Git sync uses that enriched body
+
+#### Scenario: Harvester subject for the same URI is left alone
+
+- **GIVEN** an authorized RDI with the same `default_subject` term URI
+- **AND** the ARC already has Investigation Comment `subject [http://aims.fao.org/aos/agrovoc/c_49876]` with any text
+- **WHEN** the ARC is ingested
+- **THEN** the stored ARC still has exactly one Comment with that name
+- **AND** no second Comment with that name is added
+
+#### Scenario: Other subject Comments are preserved
+
+- **GIVEN** an authorized RDI with `default_subject` term URI `http://aims.fao.org/aos/agrovoc/c_49876`
+- **AND** the ARC already has Comment `subject [http://aims.fao.org/aos/agrovoc/c_7198]` with text `soil science`
+- **AND** it lacks the default URI Comment
+- **WHEN** the ARC is ingested
+- **THEN** the stored ARC retains the `c_7198` Comment
+- **AND** adds the default URI Comment exactly once
