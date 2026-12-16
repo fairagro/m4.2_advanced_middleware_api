@@ -103,3 +103,31 @@ def test_materialize_without_subject_comment_leaves_about_unset() -> None:
     arc = _subject_arc([("#note", "Notes", "keep")])
     record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
     assert "about" not in record
+
+
+def test_materialize_subject_blank_text_uses_iri_segment_as_name() -> None:
+    """Blank Comment text still yields a DefinedTerm (path segment as name)."""
+    arc = _subject_arc([
+        ("#subj", "subject [http://aims.fao.org/aos/agrovoc/c_49876]", ""),
+    ])
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    assert record.get("about") == {
+        "@type": "DefinedTerm",
+        "name": "c_49876",
+        "identifier": "http://aims.fao.org/aos/agrovoc/c_49876",
+    }
+    assert "comment" not in record
+
+
+def test_materialize_dedupes_about_by_normalized_identifier() -> None:
+    """Same concept with different scheme case becomes one about DefinedTerm."""
+    arc = _subject_arc([
+        ("#s1", "subject [http://aims.fao.org/aos/agrovoc/c_49876]", "agricultural sciences"),
+        ("#s2", "subject [HTTP://AIMS.FAO.ORG/aos/agrovoc/c_49876]", "dup"),
+    ])
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    assert record.get("about") == {
+        "@type": "DefinedTerm",
+        "name": "agricultural sciences",
+        "identifier": "http://aims.fao.org/aos/agrovoc/c_49876",
+    }

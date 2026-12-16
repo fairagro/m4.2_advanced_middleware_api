@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import Final
+from urllib.parse import urlsplit, urlunsplit
 
 from middleware.api.business_logic.exceptions import InvalidJsonSemanticError
 from middleware.api.rdi_registry import RdiDefaultSubject
@@ -74,6 +75,14 @@ def _stable_subject_comment_id(term_uri: str) -> str:
     return f"#Comment_subject_{digest}"
 
 
+def _normalize_http_iri(iri: str) -> str:
+    """Lowercase scheme and host; keep path/query/fragment unchanged."""
+    parts = urlsplit(iri.strip())
+    if not parts.scheme:
+        return iri.strip()
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
+
+
 def _parse_subject_term_uri(name: str) -> str | None:
     match = _SUBJECT_NAME_RE.match(name.strip())
     if match is None:
@@ -86,6 +95,7 @@ def _parse_subject_term_uri(name: str) -> str | None:
 
 
 def _investigation_has_subject_uri(graph: list[JsonValue], term_uri: str) -> bool:
+    target = _normalize_http_iri(term_uri)
     root = _root_dataset(graph)
     by_id = _nodes_by_id(graph)
     for ref in _iter_comment_refs(root.get("comment")):
@@ -99,7 +109,7 @@ def _investigation_has_subject_uri(graph: list[JsonValue], term_uri: str) -> boo
         if not isinstance(name, str):
             continue
         parsed = _parse_subject_term_uri(name)
-        if parsed == term_uri:
+        if parsed is not None and _normalize_http_iri(parsed) == target:
             return True
     return False
 

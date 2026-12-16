@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
+from urllib.parse import urlsplit, urlunsplit
 
 from middleware.shared.json_types import CatalogDatasetRecord, JsonObject, JsonValue, RoCrateContent
 
@@ -452,18 +453,58 @@ def _extend_keywords(record: dict[str, JsonValue], values: Sequence[JsonValue]) 
     record["keywords"] = [existing, *keyword_values]
 
 
+def _normalize_http_iri(iri: str) -> str:
+    """Lowercase scheme and host; keep path/query/fragment unchanged."""
+    parts = urlsplit(iri.strip())
+    if not parts.scheme:
+        return iri.strip()
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
+
+
+def _about_term_identifier(value: JsonValue) -> str | None:
+    if isinstance(value, dict):
+        identifier = value.get("identifier")
+        return identifier if isinstance(identifier, str) else None
+    return None
+
+
+def _subject_display_name(text: str, iri: str) -> str:
+    """Prefer Comment text; fall back to the IRI path segment when text is blank."""
+    stripped = text.strip()
+    if stripped:
+        return stripped
+    path = urlsplit(iri).path.rstrip("/")
+    segment = path.rsplit("/", 1)[-1] if path else ""
+    return segment or iri
+
+
 def _extend_about(record: dict[str, JsonValue], values: Sequence[JsonValue]) -> None:
     if not values:
         return
-    about_values = list(values)
     existing = record.get("about")
-    if existing is None:
-        record["about"] = about_values[0] if len(about_values) == 1 else about_values
-        return
+    existing_list: list[JsonValue] = []
     if isinstance(existing, list):
-        record["about"] = [*existing, *about_values]
+        existing_list = list(existing)
+    elif existing is not None:
+        existing_list = [existing]
+    seen = {
+        _normalize_http_iri(identifier)
+        for identifier in (_about_term_identifier(item) for item in existing_list)
+        if isinstance(identifier, str)
+    }
+    about_values: list[JsonValue] = []
+    for value in values:
+        identifier = _about_term_identifier(value)
+        if isinstance(identifier, str):
+            key = _normalize_http_iri(identifier)
+            if key in seen:
+                continue
+            seen.add(key)
+        about_values.append(value)
+    if not about_values:
         return
-    record["about"] = [existing, *about_values]
+    merged = [*existing_list, *about_values]
+    record["about"] = merged[0] if len(merged) == 1 else merged
 
 
 def _node_is_per_term_keyword(node: JsonObject | None) -> bool:
@@ -676,11 +717,17 @@ def _materialize_single_comment(
     text_str = text if isinstance(text, str) else ""
     subject_iri = _subject_term_iri(name_str)
     if subject_iri is not None:
-        if text_str:
-            _extend_about(
-                record,
-                [_defined_term(text_str, subject_iri, graph_index, None)],
-            )
+        _extend_about(
+            record,
+            [
+                _defined_term(
+                    _subject_display_name(text_str, subject_iri),
+                    subject_iri,
+                    graph_index,
+                    None,
+                )
+            ],
+        )
         return None
     per_term = _parse_per_term_keyword(name_str, text_str)
     if per_term is not None:

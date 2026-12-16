@@ -82,6 +82,15 @@ def test_enrich_skips_when_same_uri_already_present() -> None:
     assert subjects == [(name, "from harvester")]
 
 
+def test_enrich_skips_when_same_uri_differs_only_by_scheme_case() -> None:
+    """HTTP scheme/host case does not cause a duplicate default Comment."""
+    name = "subject [HTTP://AIMS.FAO.ORG/aos/agrovoc/c_49876]"
+    arc = _minimal_arc(comments=[("#subj-case", name, "from harvester")])
+    enrich_investigation_default_subject(arc, default_subject=_DEFAULT)
+    subjects = _subject_comments(arc)
+    assert subjects == [(name, "from harvester")]
+
+
 def test_enrich_preserves_other_subjects_and_adds_default() -> None:
     """Other subject URIs stay; missing default is appended."""
     other = "subject [http://aims.fao.org/aos/agrovoc/c_7198]"

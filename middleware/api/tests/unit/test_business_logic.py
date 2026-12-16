@@ -243,6 +243,30 @@ async def test_create_or_update_arc_injects_registry_default_subject(
 
 
 @pytest.mark.asyncio
+async def test_create_or_update_arc_skips_subject_when_default_null(
+    mock_store: MagicMock,
+    mock_doc_store: MagicMock,
+    api_ports: BusinessLogicPorts,
+) -> None:
+    """Registry ``default_subject: null`` must not inject a subject Comment."""
+    rdi = "edal"
+    config = MagicMock()
+    config.known_rdis = [RdiRegistryEntry(id=rdi, default_subject=None)]
+    logic = BusinessLogic(config=config, store=mock_store, doc_store=mock_doc_store, ports=api_ports)
+    mock_doc_store.store_arc.return_value = ArcStoreResult(arc_id="arc_id", is_new=True, has_changes=True)
+
+    await logic.create_or_update_arc(rdi, minimal_rocrate_dict("ABC"), "client")
+
+    stored_arc = mock_doc_store.store_arc.call_args.args[1]
+    subject_names = [
+        node.get("name")
+        for node in stored_arc["@graph"]
+        if isinstance(node, dict) and node.get("@type") == "Comment" and isinstance(node.get("name"), str)
+    ]
+    assert not any(name.casefold().startswith("subject [") for name in subject_names if isinstance(name, str))
+
+
+@pytest.mark.asyncio
 async def test_api_mode_rejects_conflicting_rdi_comment(
     api_logic: BusinessLogic, mock_doc_store: MagicMock, mock_task_dispatcher: MagicMock
 ) -> None:
