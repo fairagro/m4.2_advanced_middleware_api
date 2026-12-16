@@ -17,13 +17,11 @@ arc_store:
 #   consolidated_git:
 #     repo_url: https://datahub-dev.ipk-gatersleben.de/group/catalog.git
 # Object form only (id + optional description/url/default_subject).
+# default_subject defaults to AGROVOC c_49876; override or set null to disable.
 # - id: edaphobase
 #   description: Edaphobase soil biodiversity database
 #   url: https://www.edaphobase.org
-#   default_subject:
-#     uri: http://aims.fao.org/aos/agrovoc/c_49876
-#     label: agricultural sciences
-#     vocabulary_uri: http://aims.fao.org/aos/agrovoc/
+#   # default_subject: null
 known_rdis:
 - id: bonares
 - id: edal
