@@ -131,3 +131,32 @@ def test_materialize_dedupes_about_by_normalized_identifier() -> None:
         "name": "agricultural sciences",
         "identifier": "http://aims.fao.org/aos/agrovoc/c_49876",
     }
+    assert "comment" not in record
+
+
+def test_materialize_uppercase_http_scheme_subject_becomes_about() -> None:
+    """Uppercase http(s) scheme (accepted at ingest) still materializes to about."""
+    source = {
+        "@id": "#OSR_AGROVOC",
+        "@type": "OntologySourceReference",
+        "name": "AGROVOC",
+        "file": "HTTP://AIMS.FAO.ORG/aos/agrovoc/",
+    }
+    arc = _subject_arc(
+        [
+            (
+                "#subj",
+                "subject [HTTP://AIMS.FAO.ORG/aos/agrovoc/c_49876]",
+                "agricultural sciences",
+            ),
+        ],
+        extra_nodes=[cast(dict[str, object], source)],
+    )
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    assert record.get("about") == {
+        "@type": "DefinedTerm",
+        "name": "agricultural sciences",
+        "identifier": "http://aims.fao.org/aos/agrovoc/c_49876",
+        "inDefinedTermSet": {"@id": "http://aims.fao.org/aos/agrovoc/"},
+    }
+    assert "comment" not in record

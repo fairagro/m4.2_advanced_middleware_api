@@ -389,7 +389,9 @@ def _materialize_single_person(
 
 
 def _is_http_iri(value: str) -> bool:
-    return value.startswith("http://") or value.startswith("https://")
+    """Return whether ``value`` is an absolute http(s) IRI (scheme case-insensitive)."""
+    lowered = value.casefold()
+    return lowered.startswith("http://") or lowered.startswith("https://")
 
 
 def _license_from_node(license_node: JsonObject) -> JsonObject | None:
@@ -542,7 +544,8 @@ def _subject_term_iri(name: str) -> str | None:
 def _http_term_iri(value: str) -> str | None:
     candidate = value.strip()
     if _is_http_iri(candidate) and " " not in candidate:
-        return candidate
+        # Canonicalize scheme/host so uppercase schemes accepted at ingest still materialize.
+        return _normalize_http_iri(candidate)
     return None
 
 
