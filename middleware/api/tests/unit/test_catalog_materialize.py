@@ -145,10 +145,14 @@ def test_materialize_splits_creator_jobtitle_contributor() -> None:
     contributor = contributors[0]
     assert isinstance(creator, dict)
     assert creator.get("givenName") == "Ada"
+    assert creator.get("identifier") == "http://orcid.org/0000-0001-0000-0001"
     assert isinstance(contributor, dict)
     assert contributor.get("givenName") == "Chris"
+    assert contributor.get("identifier") == "http://orcid.org/0000-0002-0000-0002"
     assert "jobTitle" not in creator
     assert "jobTitle" not in contributor
+    assert "@id" not in creator
+    assert "@id" not in contributor
 
 
 def test_materialize_dual_role_person_in_creator_and_contributor() -> None:
@@ -814,6 +818,115 @@ def test_materialize_person_identifier_http_string() -> None:
     creator = creators[0]
     assert isinstance(creator, dict)
     assert creator.get("identifier") == orcid
+
+
+def test_materialize_person_orcid_at_id_becomes_identifier() -> None:
+    """Person ``@id`` that is an ORCID IRI is emitted as plain ``identifier`` (#765)."""
+    orcid = "http://orcid.org/0000-0002-1900-4154"
+    arc = cast(
+        RoCrateContent,
+        {
+            "@context": "https://w3id.org/ro/crate/1.1/context",
+            "@graph": [
+                {
+                    "@id": orcid,
+                    "@type": "Person",
+                    "givenName": "Ada",
+                    "familyName": "Lovelace",
+                },
+                {
+                    "@id": "./",
+                    "@type": "Dataset",
+                    "identifier": "DS-ORCID-AT-ID",
+                    "creator": {"@id": orcid},
+                },
+            ],
+        },
+    )
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    creators = record.get("creator")
+    assert isinstance(creators, list) and len(creators) == 1
+    creator = creators[0]
+    assert isinstance(creator, dict)
+    assert creator.get("identifier") == orcid
+    assert "@id" not in creator
+    assert "id" not in creator
+
+    compact_ctx = build_catalog_compact_context(load_schema_org_context())
+    compacted = compact_catalog_dataset(
+        record,
+        compact_ctx,
+        emitted_context=build_catalog_emitted_context(),
+    )
+    compacted_creators = compacted.get("creator")
+    assert isinstance(compacted_creators, list) and len(compacted_creators) == 1
+    compacted_creator = compacted_creators[0]
+    assert isinstance(compacted_creator, dict)
+    assert compacted_creator.get("identifier") == orcid
+
+
+def test_materialize_person_fragment_id_does_not_invent_identifier() -> None:
+    """Fragment Person ``@id`` is stripped and does not become ``identifier``."""
+    arc = cast(
+        RoCrateContent,
+        {
+            "@context": "https://w3id.org/ro/crate/1.1/context",
+            "@graph": [
+                {
+                    "@id": "#Person_NoOrcid",
+                    "@type": "Person",
+                    "givenName": "Pat",
+                    "familyName": "NoId",
+                },
+                {
+                    "@id": "./",
+                    "@type": "Dataset",
+                    "identifier": "DS-NO-ORCID",
+                    "creator": {"@id": "#Person_NoOrcid"},
+                },
+            ],
+        },
+    )
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    creators = record.get("creator")
+    assert isinstance(creators, list) and len(creators) == 1
+    creator = creators[0]
+    assert isinstance(creator, dict)
+    assert "identifier" not in creator
+    assert "@id" not in creator
+
+
+def test_materialize_person_existing_identifier_not_overwritten_by_orcid_at_id() -> None:
+    """Existing Person ``identifier`` wins over an ORCID ``@id``."""
+    orcid_at_id = "https://orcid.org/0000-0002-1825-0097"
+    existing = "https://orcid.org/0000-0001-5109-3700"
+    arc = cast(
+        RoCrateContent,
+        {
+            "@context": "https://w3id.org/ro/crate/1.1/context",
+            "@graph": [
+                {
+                    "@id": orcid_at_id,
+                    "@type": "Person",
+                    "givenName": "Ada",
+                    "identifier": existing,
+                },
+                {
+                    "@id": "./",
+                    "@type": "Dataset",
+                    "identifier": "DS-ORCID-KEEP-ID",
+                    "creator": {"@id": orcid_at_id},
+                },
+            ],
+        },
+    )
+    record = materialize_catalog_dataset(extract_catalog_dataset(arc), arc)
+    creators = record.get("creator")
+    assert isinstance(creators, list) and len(creators) == 1
+    creator = creators[0]
+    assert isinstance(creator, dict)
+    assert creator.get("identifier") == existing
+    assert "@id" not in creator
 
 
 def _materialized_arctrl_arc() -> RoCrateContent:
