@@ -2,25 +2,25 @@
 
 ## 1. Spec and operator docs
 
-- [ ] 1.1 Update `openspec/specs/helm-httproute/spec.md` per delta (Fairagro Gateway-preferred; Ingress retained;
+- [x] 1.1 Update `openspec/specs/helm-httproute/spec.md` per delta (Fairagro Gateway-preferred; Ingress retained;
       Ingress-off overlay scenario; docs requirements) — verify text matches
       `openspec/changes/helm-gateway-ingress-off-cutover/specs/helm-httproute/spec.md` after apply/archive sync intent
-- [ ] 1.2 Update `docs/helmchart_related.md` and chart `NOTES.txt`: Gateway owns Fairagro optional client TLS; Ingress
+- [x] 1.2 Update `docs/helmchart_related.md` and chart `NOTES.txt`: Gateway owns Fairagro optional client TLS; Ingress
       mTLS legacy/local; remove “cutover tracked in #741” as open work; optional dual-mTLS NOTES warning — verify
       wording by reading rendered NOTES with HTTPRoute/`clientTls` on
 
 ## 2. Fairagro Ingress-off values pattern
 
-- [ ] 2.1 Add `charts/test_deploy/values-fairagro-gateway.yaml` (HTTPRoute + clientTls on, `ingress.enabled: false`,
+- [x] 2.1 Add `charts/test_deploy/values-fairagro-gateway.yaml` (HTTPRoute + clientTls on, `ingress.enabled: false`,
       dummy auth like sibling overlays); document usage in file header and `docs/helmchart_related.md` — verify
       `helm template … -f charts/test_deploy/values-fairagro-gateway.yaml` emits HTTPRoute + SnippetsFilter and no
       Ingress / Ingress CA Secret
-- [ ] 2.2 Adjust `values.yaml` comments if they still say cutover is only #741 — verify comments match docs
+- [x] 2.2 Adjust `values.yaml` comments if they still say cutover is only #741 — verify comments match docs
 
 ## 3. Quality
 
-- [ ] 3.1 `openspec validate helm-gateway-ingress-off-cutover` — pass
-- [ ] 3.2 Helm template smoke for `values-httproute.yaml` and the new Fairagro overlay — pass
+- [x] 3.1 `openspec validate helm-gateway-ingress-off-cutover` — pass
+- [x] 3.2 Helm template smoke for `values-httproute.yaml` and the new Fairagro overlay — pass
 
 ## Workflow follow-up
 

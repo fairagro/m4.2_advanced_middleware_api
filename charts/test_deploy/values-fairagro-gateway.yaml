@@ -1,0 +1,37 @@
+# Fairagro Ingress-off pattern: Gateway HTTPRoute + optional client TLS only.
+# Ingress (and Ingress-owned client CA Secret) stay disabled. Render smoke only —
+# real deploys still need Gateway CRDs, NGF snippets, platform CA mount, ListenerSet
+# allowlist, and overlay hostnames for the target cluster.
+#
+# Usage:
+#   helm template api-test ./charts/fairagro-advanced-middleware-api-chart \
+#     -f charts/test_deploy/values-fairagro-gateway.yaml
+#
+# Minikube smoke keeps using values.yaml (Ingress only).
+
+rabbitmq:
+  auth:
+    username: render-check
+    password: render-check
+
+couchdb:
+  auth:
+    username: render-check
+    password: render-check
+
+api:
+  ingress:
+    enabled: false
+    mtlsEnabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - group: gateway.networking.x-k8s.io
+        kind: ListenerSet
+        name: fairagro-https
+        namespace: kube-gateway-api
+    hostnames:
+      - chart-example.fairagro.net
+    clientTls:
+      enabled: true
+      project: fairagro-m42

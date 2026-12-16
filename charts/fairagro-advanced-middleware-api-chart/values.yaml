@@ -118,7 +118,9 @@ api:
     mtlsVerifyDepth: 1
     hosts: []
     tls: []
-  # Optional Gateway API HTTPRoute (dual-path with ingress). Off by default.
+  # Optional Gateway API HTTPRoute (independently flagged from Ingress). Off by
+  # default. Fairagro public hostnames: prefer HTTPRoute + clientTls with
+  # ingress.enabled false (see charts/test_deploy/values-fairagro-gateway.yaml).
   # parentRefs default to the shared platform ListenerSet from misc inventories
   # (fairagro-https) — not a cluster name (elise/draven/…). Overlays still set
   # hostnames and may override parentRefs. Release namespace must be on the
@@ -133,7 +135,7 @@ api:
     hostnames: []
     # Optional client TLS via NGINX Gateway Fabric SnippetsFilter (misc#562).
     # Requires platform CA mount + snippets.enable on the Gateway dataplane.
-    # Fairagro Ingress-off cutover: issue #741.
+    # Recommended for Fairagro hostnames; Ingress nginx mTLS is legacy/local.
     clientTls:
       enabled: false
       # Argo CD / zalf-argocd-projects clientCAs key → dataplane path

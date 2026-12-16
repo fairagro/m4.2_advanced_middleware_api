@@ -2,13 +2,14 @@
 
 ## Ingress and Gateway API (dual-path)
 
-The chart can expose the API in two independently flagged ways:
+The chart can expose the API in two independently flagged ways. Ingress templates stay for local smoke; Fairagro public
+hostnames SHOULD use Gateway only.
 
-| Path                    | Values                            | Role today                                                                                                                                                                                                                                              |
-| ----------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Classic Ingress         | `api.ingress.enabled`             | Local minikube smoke; optional nginx client mTLS (`api.ingress.mtlsEnabled`) and Ingress TLS Secrets from `api.tls.*`                                                                                                                                   |
-| Gateway API `HTTPRoute` | `api.httpRoute.enabled`           | Attach to a platform-owned parent (typically `ListenerSet` `fairagro-https` in `kube-gateway-api`). Server TLS for `*.fairagro.net` stays on the platform ListenerSet / wildcard cert — the chart does **not** create a `Certificate` for that hostname |
-| Gateway optional mTLS   | `api.httpRoute.clientTls.enabled` | Chart `SnippetsFilter` + HTTPRoute `ExtensionRef`: optional client cert verify against the platform-mounted project CA; upstream headers `ssl-client-cert` / `ssl-client-verify` for the API. Requires NGF `snippets.enable` and CA mount (misc#562)    |
+| Path                    | Values                            | Role today                                                                                                                                                                                                                                                                             |
+| ----------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Classic Ingress         | `api.ingress.enabled`             | **Legacy / local minikube smoke**; optional nginx client mTLS (`api.ingress.mtlsEnabled`) and Ingress TLS Secrets from `api.tls.*`. Not recommended for Fairagro `*.fairagro.net` hostnames                                                                                            |
+| Gateway API `HTTPRoute` | `api.httpRoute.enabled`           | **Recommended Fairagro path.** Attach to a platform-owned parent (typically `ListenerSet` `fairagro-https` in `kube-gateway-api`). Server TLS for `*.fairagro.net` stays on the platform ListenerSet / wildcard cert — the chart does **not** create a `Certificate` for that hostname |
+| Gateway optional mTLS   | `api.httpRoute.clientTls.enabled` | **Recommended Fairagro client TLS.** Chart `SnippetsFilter` + HTTPRoute `ExtensionRef`: optional client cert verify against the platform-mounted project CA; upstream headers `ssl-client-cert` / `ssl-client-verify`. Requires NGF `snippets.enable` and CA mount (misc#562)          |
 
 Defaults leave HTTPRoute and Gateway client TLS off (`enabled: false`). Deploy overlays supply `hostnames` (and may
 override `parentRefs` / `clientTls`); chart defaults stay cluster-agnostic (no elise/fizz/draven/gangplank hardcoding).
@@ -19,19 +20,23 @@ inventories use `fairagro-advanced-middleware`). Routes from other namespaces ar
 **Client CA path:** default `/etc/nginx/client-cas/<api.httpRoute.clientTls.project>/ca.crt` (project default
 `fairagro-m42`). Override with `api.httpRoute.clientTls.caPath` when needed.
 
-**Ingress vs Gateway mTLS:** Ingress nginx annotations remain available for local smoke / transition. Fairagro
-Ingress-off cutover (Gateway-only) is tracked in
-[#741](https://github.com/fairagro/m4.2_advanced_middleware_api/issues/741).
+**Ingress vs Gateway mTLS:** For Fairagro public hostnames, use Gateway `clientTls` and keep
+`api.ingress.enabled: false` (see Ingress-off overlay below). Ingress nginx mTLS remains only for local smoke /
+emergency legacy. Do not run both optional client-TLS edges at once.
 
 **Render check (no live Gateway):**
 
 ```bash
+# HTTPRoute + Gateway client TLS (Ingress still at chart default / off)
 helm template api-test ./charts/fairagro-advanced-middleware-api-chart \
   -f charts/test_deploy/values-httproute.yaml
+
+# Fairagro Ingress-off pattern (Gateway only; no Ingress / Ingress CA Secret)
+helm template api-test ./charts/fairagro-advanced-middleware-api-chart \
+  -f charts/test_deploy/values-fairagro-gateway.yaml
 ```
 
-That overlay enables HTTPRoute and Gateway client TLS for template smoke. Minikube installs continue to use
-`charts/test_deploy/values.yaml` (Ingress only).
+Minikube installs continue to use `charts/test_deploy/values.yaml` (Ingress only).
 
 ### IDE: Helm templates vs YAML
 
