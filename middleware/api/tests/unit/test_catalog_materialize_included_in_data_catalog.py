@@ -20,7 +20,6 @@ def _arc_with_rdi_comments(
     rdi: str | None = "edal",
     description: str | None = "e!DAL description",
     url: str | None = "https://edal.example",
-    extra_comments: list[JsonObject] | None = None,
 ) -> RoCrateContent:
     graph: list[JsonObject] = []
     comment_refs: list[JsonValue] = []
@@ -48,11 +47,6 @@ def _arc_with_rdi_comments(
             "text": url,
         })
         comment_refs.append({"@id": "#LDComment_RDI_URL"})
-    if extra_comments:
-        for index, node in enumerate(extra_comments):
-            node_id = cast(str, node.get("@id", f"#LDComment_Extra_{index}"))
-            graph.append(node)
-            comment_refs.append({"@id": node_id})
     dataset: JsonObject = {
         "@id": "./",
         "@type": "Dataset",
