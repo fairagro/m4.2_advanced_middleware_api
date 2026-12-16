@@ -107,11 +107,11 @@ Parity gaps, missing CI gates, docs debt, and “nice to close” follow-ups are
 In review policy, **practicality** answers: “How realistic is the path to the **bad state**?” It is **not** “can we
 implement this issue?” Almost every Feature/Task is implementable — that must **not** become `practicality:high`.
 
-| Situation                                                                                           | Action                                                                             |
-| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `Bug` / `Security`, or any item with a concrete path sentence to a bad outcome                      | Attach a `practicality:*` label; cite the path (or `seen-in-the-wild`)             |
-| `Feature` / `Task` / `Discussion` / `Refactoring` with **no** defect path (improvement / work item) | **Omit** the practicality label; body triage: `practicality: n/a (no defect path)` |
-| `/review-fixer` Medium+ follow-up                                                                   | Keep practicality from the deferred checklists (defect findings)                   |
+| Situation                                                                                           | Action                                                                                                              |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `Bug` / `Security`, or any item with a concrete path sentence to a bad outcome                      | Attach a `practicality:*` label; cite the path (or `seen-in-the-wild`)                                              |
+| `Feature` / `Task` / `Discussion` / `Refactoring` with **no** defect path (improvement / work item) | **Omit** the practicality label (org Issue Type + severity/cost labels suffice; do not put Type/Triage in the body) |
+| `/review-fixer` Medium+ follow-up                                                                   | Keep practicality from the deferred checklists (defect findings)                                                    |
 
 Issue-oriented extensions:
 
@@ -210,19 +210,10 @@ Use the current repo from context, or ask if the target repo is unclear.
 
 ## Issue body template
 
-Body **must** be GitHub Markdown:
+Body **must** be GitHub Markdown. Do **not** include leading `## Type` or `## Triage` sections — org Issue Type and
+triage labels already carry that information. Start with Problem:
 
 ```markdown
-## Type
-
-Bug | Security | Feature | Task | Discussion | Refactoring
-
-## Triage
-
-- **severity:** …
-- **practicality:** … (path / seen-in-the-wild evidence) **or** `n/a (no defect path)`
-- **cost:** … (cheap | medium | expensive)
-
 ## Problem
 
 <what is wrong / what we observed>
