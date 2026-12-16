@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 
 _PERSON_PROPERTIES = ("creator", "author", "contributor")
 _PERSON_FIELDS = ("givenName", "familyName", "name", "email", "sameAs", "identifier", "affiliation")
+# ARCtrl stores Person.ORCID only as the RO-Crate Person ``@id`` (not ``identifier``).
+_ORCID_ID_PREFIXES = ("https://orcid.org/", "http://orcid.org/")
 # ARCtrl puts every Investigation contact under Dataset.creator and encodes the ARC role
 # as Person.jobTitle → DefinedTerm.name. Author-like roles stay on creator; any other
 # role (including contributor) goes to contributor. Dual roles → both lists (#594).
@@ -222,6 +224,17 @@ def _materialize_person_identifier(value: JsonValue) -> JsonValue:
     return value
 
 
+def _orcid_iri_from_person_id(person_id: str) -> str | None:
+    """Return ``person_id`` when it is an ``http(s)://orcid.org/…`` IRI (scheme case-insensitive)."""
+    candidate = person_id.strip()
+    if not candidate or " " in candidate:
+        return None
+    lowered = candidate.casefold()
+    if any(lowered.startswith(prefix) and len(candidate) > len(prefix) for prefix in _ORCID_ID_PREFIXES):
+        return candidate
+    return None
+
+
 def _materialize_iri_value(value: JsonValue, graph_index: dict[str, JsonObject]) -> JsonValue:
     if isinstance(value, str):
         return value
@@ -402,6 +415,13 @@ def _materialize_single_person(
             person[field] = _materialize_person_identifier(field_value)
         else:
             person[field] = field_value
+    # ARCtrl writes ORCID only as Person ``@id``; promote to ``identifier`` when unset (#765).
+    if "identifier" not in person:
+        person_id = source.get("@id")
+        if isinstance(person_id, str):
+            orcid = _orcid_iri_from_person_id(person_id)
+            if orcid is not None:
+                person["identifier"] = orcid
     _strip_fragment_ids(person)
     return person
 
